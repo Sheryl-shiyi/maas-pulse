@@ -15,10 +15,12 @@ Visualize and monitor live inference traffic across multiple AI models served th
   - [Minimum software requirements](#minimum-software-requirements)
   - [Required user permissions](#required-user-permissions)
 - [Deploy](#deploy)
-  - [Prerequisites](#prerequisites)
-  - [Installation](#installation)
+  - [1. The platform](#1-the-platform)
+  - [2. The app](#2-the-app)
   - [Validating the deployment](#validating-the-deployment)
   - [Delete](#delete)
+- [Running the demo](#running-the-demo)
+- [Development](#development)
 - [Repository structure](#repository-structure)
 - [References](#references)
 - [Technical details](#technical-details)
@@ -27,6 +29,10 @@ Visualize and monitor live inference traffic across multiple AI models served th
 ## Overview
 
 maas-pulse deploys a multi-model MaaS environment on OpenShift AI 3.5 with built-in observability. It provisions internal models (served via vLLM with GPU acceleration) and external model proxies (e.g., Google Gemini) behind a unified MaaS gateway, then exports per-subscription metrics to enable real-time traffic visualization and usage attribution.
+
+It is an app on top of an OpenShift AI platform: install the platform with
+[rhoai-auto-install](https://github.com/Sheryl-shiyi/rhoai-auto-install), then this repository's
+`./all-in-one.sh` (see [Deploy](#deploy)).
 
 ## Detailed description
 
