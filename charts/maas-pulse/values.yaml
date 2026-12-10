@@ -3,13 +3,6 @@ global:
   wildcardCertName: router-certs-default
   toolsImage: image-registry.openshift-image-registry.svc:5000/openshift/tools:latest
 
-users:
-  - user1
-  - user2
-  - user3
-  - user4
-  - user5
-
 subscriptions:
   # Tiers named after consumer plans an audience already understands, so that raising
   # or lowering one in the dashboard needs no explanation. Each tier owns a namespace;
@@ -79,10 +72,11 @@ subscriptions:
       "gpt-5.4-nano":
         - limit: 20000
           window: 1m
+  # The traffic UI's `admin` user: an API key minted for an OpenShift user in adminGroup.
   admin:
     displayName: MaaS Admins
     groups:
-      - name: admin
+      - name: maas-pulse-admins
     tokenRateLimits:
       nemotron-3-nano-30b-a3b:
         - limit: 100000
@@ -96,23 +90,13 @@ subscriptions:
       "gpt-5.4-nano":
         - limit: 100000
           window: 1m
-  user:
-    displayName: MaaS Users
-    groups:
-      - name: user
-    tokenRateLimits:
-      nemotron-3-nano-30b-a3b:
-        - limit: 5000
-          window: 1m
-      qwen3-8b-fp8:
-        - limit: 5000
-          window: 1m
-      "gemini-3.1-flash-lite":
-        - limit: 5000
-          window: 1m
-      "gpt-5.4-nano":
-        - limit: 5000
-          window: 1m
+
+# The OpenShift group the `admin` subscription owns. all-in-one.sh puts the user who runs it in
+# it, then mints that user's MaaS API key for the traffic UI's `admin` user. Leave users empty to
+# manage the group yourself.
+adminGroup:
+  name: maas-pulse-admins
+  users: []
 
 modelsNamespace: llm
 
@@ -140,14 +124,6 @@ externalProviderKeepalive:
   time: 60
   interval: 30
   probes: 3
-
-# Authorino validates every ServiceAccount token with a TokenReview, and one replica
-# rate limits itself doing it: ~30% of calls rejected at 4 requests/s, ~52% at 8/s.
-# Three replicas removed it completely. Applied by a post-install hook because the
-# Authorino CR belongs to the Kuadrant operator and Kuadrant exposes no setting for it.
-# Set to null to leave the operator's default alone.
-authorino:
-  replicas: 3
 
 # vLLM runtime for both internal models: RHAIIS 3.5.2, which is vLLM 0.24.0 and the
 # same image (by digest) that RHOAI 3.5.2's v3-5-2 workload template uses. It is set
@@ -293,50 +269,6 @@ hardwareProfiles:
         max: 1
         displayName: NVIDIA L40s
 
-dashboardConfig:
-  genAiStudio: true
-  modelAsService: true
-  # No maasAuthPolicies: RHOAI 3.5.2 deprecates it, and its CRD refuses to add the key where
-  # it is not already set ("must be removed or left unchanged"), which failed this hook on a
-  # fresh install. A merge patch without it leaves an existing value alone.
-  observabilityDashboard: true
-
-modelRegistry:
-  enabled: true
-  registriesNamespace: rhoai-model-registries
-
-clusterMonitoring:
-  enabled: false
-  config:
-    enableUserWorkload: true
-    prometheusK8s:
-      retention: 168h
-      volumeClaimTemplate:
-        spec:
-          volumeMode: Filesystem
-          resources:
-            requests:
-              storage: 40Gi
-  userConfig:
-    prometheus:
-      retention: 72h
-      volumeClaimTemplate:
-        spec:
-          volumeMode: Filesystem
-          resources:
-            requests:
-              storage: 40Gi
-
-# Kuadrant sometimes misbehaves. Force a job to restart it after a delay post-apply
-kuadrant:
-  restart: false
-  namespace: kuadrant-system
-
-keycloak:
-  enabled: false
-  namespace: keycloak
-  removeKubeAdmin: false
-
 trafficUI:
   enabled: false
   # Namespace for the UI's own resources. The chart creates it. Leave empty to keep
@@ -400,11 +332,13 @@ trafficUI:
 
 oidc:
   enabled: false
+  # An existing Red Hat build of Keycloak instance (its Keycloak CR) to import the `maas` realm
+  # into; maas-pulse does not install Keycloak. all-in-one.sh finds one on the cluster.
   keycloakNamespace: keycloak
+  keycloakName: keycloak
   clientId: maas-oidc
-  # issuerUrl is auto-derived from global.wildcardDomain if left empty:
-  #   https://keycloak.<wildcardDomain>/realms/maas
-  # Override only if Keycloak uses a custom hostname.
+  # Empty: https://keycloak.<wildcardDomain>/realms/maas. all-in-one.sh sets it from the
+  # Keycloak CR's hostname (e.g. sso.<domain> on Red Hat Demo Platform clusters).
   issuerUrl: ""
   ttl: 300
   # Models that OIDC groups can access (must match names in models/externalModels)

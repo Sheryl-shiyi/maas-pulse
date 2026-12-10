@@ -1,0 +1,11 @@
+{{- /* The group the `admin` subscription owns (adminGroup in values). */}}
+{{- if .Values.adminGroup.users }}
+apiVersion: user.openshift.io/v1
+kind: Group
+metadata:
+  name: {{ .Values.adminGroup.name }}
+  labels:
+    {{- include "maas-pulse.labels" . | nindent 4 }}
+users:
+  {{- toYaml .Values.adminGroup.users | nindent 2 }}
+{{- end }}

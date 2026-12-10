@@ -23,4 +23,4 @@
 .vscode/
 
 # Templated example values
-all-dependencies.yaml
+values-demo.yaml

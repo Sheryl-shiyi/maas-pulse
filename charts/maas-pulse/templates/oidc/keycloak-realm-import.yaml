@@ -7,7 +7,7 @@ metadata:
   labels:
     {{- include "maas-pulse.labels" . | nindent 4 }}
 spec:
-  keycloakCRName: keycloak
+  keycloakCRName: {{ .Values.oidc.keycloakName }}
   realm:
     realm: maas
     id: maas

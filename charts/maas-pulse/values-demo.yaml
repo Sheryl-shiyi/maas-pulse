@@ -1,0 +1,7 @@
+# The full demo, as all-in-one.sh installs it on top of the platform (rhoai-auto-install).
+trafficUI:
+  enabled: true
+  apiKeysSecret: maas-pulse-ui-apikeys
+# The autoscaling scene (the BFF adds a Qwen3 replica under pressure).
+autoscaling:
+  enabled: true

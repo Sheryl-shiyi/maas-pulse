@@ -4,4 +4,6 @@ metadata:
   name: {{ .Values.modelsNamespace }}
   labels:
     opendatahub.io/dashboard: "true"
+    # Lets this namespace attach HTTPRoutes to maas-default-gateway (rhoai-auto-install contract).
+    maas.opendatahub.io/gateway-access: "true"
     {{- include "maas-pulse.labels" . | nindent 4 }}

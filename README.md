@@ -32,7 +32,7 @@ maas-pulse deploys a multi-model MaaS environment on OpenShift AI 3.5 with built
 
 Organizations adopting AI need visibility into how their models are being consumed: which teams use which models, how much capacity is being utilized, and where latency bottlenecks occur. maas-pulse addresses this by combining OpenShift AI's Models-as-a-Service infrastructure with a telemetry pipeline that captures per-user, per-model, and per-subscription metrics.
 
-The deployment includes two internal models (NVIDIA Nemotron 3 Nano 30B and Qwen3-8B) served via vLLM on dedicated GPUs, plus external models (Google Gemini 3.1 Flash Lite and OpenAI GPT-5.4 Nano) proxied through the MaaS inference gateway with automatic credential injection. Multi-tenant access control is managed through MaaSSubscription and MaaSAuthPolicy resources, with Keycloak providing user authentication via OpenShift OAuth.
+The deployment includes two internal models (NVIDIA Nemotron 3 Nano 30B and Qwen3-8B) served via vLLM on dedicated GPUs, plus external models (Google Gemini 3.1 Flash Lite and OpenAI GPT-5.4 Nano) proxied through the MaaS inference gateway with automatic credential injection. Multi-tenant access control is managed through MaaSSubscription and MaaSAuthPolicy resources, with OIDC sign-in through Keycloak as a second way in. The platform underneath (OpenShift AI, Models-as-a-Service, Red Hat Connectivity Link, GPUs, monitoring) comes from [rhoai-auto-install](https://github.com/Sheryl-shiyi/rhoai-auto-install).
 
 Istio Telemetry and Kuadrant TelemetryPolicy capture request-level metrics (latency, model, user, subscription, organization) and export them to Prometheus. A Grafana instance (deployed separately) can query these metrics to build dashboards for usage attribution, cost center tracking, and performance monitoring.
 
@@ -268,14 +268,22 @@ sequenceDiagram
 | `data-scientists` | 30 | 1K-2K tokens/min per model |
 | `ml-engineers` | 40 | 50K-100K tokens/min per model |
 
-**Enable via Helm:**
-```bash
-helm upgrade <release> charts/maas-pulse \
-  --set oidc.enabled=true \
-  --set trafficUI.enabled=true
+**Enable:** `all-in-one.sh` turns the OIDC tab on by itself when the cluster already has a
+Red Hat build of Keycloak instance (a `Keycloak` resource). It imports the `maas` realm into
+that instance and takes the issuer from its hostname, for example
+`https://sso.<domain>/realms/maas` on Red Hat Demo Platform clusters. maas-pulse installs no
+Keycloak of its own, and the realm is separate from any realm the cluster logs in with. Set
+`OIDC=false` to leave the tab off. By hand, in a values file:
+
+```yaml
+oidc:
+  enabled: true
+  keycloakNamespace: keycloak     # where the Keycloak resource is
+  keycloakName: keycloak          # its name
+  issuerUrl: https://sso.<domain>/realms/maas
 ```
 
-The issuer URL is auto-derived from `global.wildcardDomain` (`https://keycloak.<domain>/realms/maas`). Override with `--set oidc.issuerUrl=...` only if Keycloak uses a custom hostname. The OIDC tab in the UI is automatically enabled when both flags are set.
+Left empty, `issuerUrl` defaults to `https://keycloak.<domain>/realms/maas`.
 
 **Standalone demo app** (alternative, runs locally):
 ```bash
@@ -299,9 +307,8 @@ For manual OIDC setup without Helm, use `scripts/setup-oidc.sh`.
 | NVIDIA Nemotron 3 Nano 30B A3B FP8 | 1x NVIDIA L40S | 2 (req) / 4 (limit) | 16Gi (req) / 24Gi (limit) |
 | Qwen3-8B FP8 Dynamic | 1x NVIDIA A10G | 2 (req) / 4 (limit) | 12Gi (req) / 20Gi (limit) |
 
-**Platform components** (no GPU required):
-- MaaS gateway, Keycloak, PostgreSQL, monitoring stack: ~4 vCPU, ~8Gi memory total
-- Persistent storage: ~50Gi (Prometheus retention + Grafana + PostgreSQL)
+**Platform components** (no GPU required): installed by rhoai-auto-install, whose README
+lists them. The app adds only the traffic UI and the two llm-d schedulers, all CPU-only and small.
 
 > **Note**: If using only external models (e.g., Gemini), no GPU is required.
 
@@ -348,46 +355,46 @@ image pull. A pod sitting in `Init` during that window is normal.
 
 ### Minimum software requirements
 
-- OpenShift Container Platform 4.19+
-- Red Hat OpenShift AI 3.5 (operator `rhods-operator.3.5.2`) and Red Hat Connectivity Link 1.4.4 (channel `stable-1.4`)
-- Helm CLI 3.12+
-- `oc` CLI 4.14+
-
-The following operators are installed automatically by the `dependency-operators` chart:
-- Red Hat OpenShift AI (RHOAI 3.5)
-- Red Hat Connectivity Link (RHCL / Kuadrant)
-- cert-manager Operator
-- LeaderWorkerSet Operator
-- CloudNativePG
-- Red Hat Build of Keycloak (RHBK)
-- Cluster Observability Operator
-- Red Hat OpenTelemetry
+- OpenShift Container Platform 4.20+
+- **The platform from [rhoai-auto-install](https://github.com/Sheryl-shiyi/rhoai-auto-install)**:
+  OpenShift AI 3.5 (tested on 3.5.2 and 3.5.4) with Models-as-a-Service, Red Hat Connectivity
+  Link 1.4.4 on channel `stable-1.4` with `AUTH_SERVICE_TIMEOUT=2s`, the `maas-default-gateway`,
+  user-workload monitoring, and the GPU layer. A platform installed another way works too if it
+  meets the same contract (rhoai-auto-install's README, "For apps on top"); `all-in-one.sh`
+  checks it before installing anything.
+- Helm CLI 3.12+, `oc` CLI 4.14+, `curl` and `python3`
 
 ### Required user permissions
 
-Cluster admin access is required because this deployment:
-- Installs cluster-scoped operators (RHOAI, Kuadrant, cert-manager)
-- Creates a DataScienceCluster and Gateway resources
-- Configures cluster monitoring (user-workload monitoring)
-- Creates cross-namespace resources (Keycloak OAuth integration)
+Cluster admin, because the chart creates cluster-scoped and cross-namespace objects:
+namespaces for the models, the tiers and the UI; an OpenShift group for the `admin`
+subscription; MaaS subscriptions and auth policies in the tenant namespace; EnvoyFilters, a
+Telemetry and a TelemetryPolicy on the MaaS Gateway; a realm import in the Keycloak namespace;
+and a ClusterRoleBinding that lets the UI read metrics.
 
 ## Deploy
 
-### Prerequisites
+Two steps: the platform, then the app on top.
 
-Before deploying, ensure you have:
-- Access to a Red Hat OpenShift cluster with the requirements above
-- `oc` CLI installed and authenticated as cluster admin (`oc whoami` should return an admin user)
-- `helm` CLI (3.12+) installed
-- A default StorageClass configured on the cluster
-- **GPU nodes ready**, which this repository does not set up:
-  - Node Feature Discovery and the NVIDIA GPU Operator installed, and the GPU nodes reporting
-    `nvidia.com/gpu`.
-  - One L40S and two A10G machines, from MachineSets that carry the `nvidia.com/gpu:NoSchedule`
-    taint in their template. Create them with `docs/reference/gpu-machinesets.yaml` (it explains
-    how to clone the installer's worker MachineSet) and keep their names: the `gpu-session`
-    skill scales them by name.
-- (Optional) A Google Gemini API key and/or an OpenAI API key for the two external models
+### 1. The platform
+
+On a clean OpenShift 4.20+ cluster on AWS, logged in as cluster admin:
+
+```bash
+git clone https://github.com/Sheryl-shiyi/rhoai-auto-install.git
+cd rhoai-auto-install
+./install.sh        # about 6 minutes; ./verify.sh checks the platform any time
+```
+
+It installs OpenShift AI, Models-as-a-Service, Red Hat Connectivity Link, monitoring and the GPU
+layer. The GPU MachineSets (one for L40S, one for A10G) are created at 0 replicas, so nothing is
+billed until you scale them:
+
+```bash
+oc get machinesets -n openshift-machine-api | grep gpu
+oc scale machineset <infra>-gpu-a10g-<zone> -n openshift-machine-api --replicas=2   # 2: room for the autoscaling scene
+oc scale machineset <infra>-gpu-l40s-<zone> -n openshift-machine-api --replicas=1
+```
 
 **More than one cluster on the same laptop?** `oc login` switches the one current context in
 `~/.kube/config` for every terminal and tool. Give each cluster its own file instead, and run
@@ -398,119 +405,86 @@ KUBECONFIG=~/.kube/<cluster>.kubeconfig oc login --token=... --server=https://ap
 KUBECONFIG=~/.kube/<cluster>.kubeconfig ./all-in-one.sh
 ```
 
-`.env`, `environment.yaml` and `user_keys.json` are per cluster too: use a separate working copy
-(for example `git worktree add ../maas-pulse-<cluster>`) for each one.
+`.env` and `environment.yaml` are per cluster too: use a separate working copy (for example
+`git worktree add ../maas-pulse-<cluster>`) for each one.
 
-### Installation
-
-**Option A: All-in-one script (recommended)**
-
-The `all-in-one.sh` script handles environment detection, operator installation, and chart deployment:
+### 2. The app
 
 ```bash
-git clone https://github.com/YOUR_ORG/maas-pulse.git
+git clone https://github.com/Sheryl-shiyi/maas-pulse.git
 cd maas-pulse
 ./all-in-one.sh
 ```
 
-The script will:
-1. Detect your cluster's ingress domain and certificate configuration
-2. Prompt for admin and user passwords, and for optional Gemini and OpenAI API keys (all stored
-   in `.env`, gitignored). With no keys, only the internal models are deployed.
-3. Install the dependency operators and wait for RHOAI to be ready. Operators that are already
-   installed are left alone, and so is an existing DataScienceCluster (see below).
-4. Deploy the maas-pulse chart with Keycloak, monitoring, the models and the traffic UI. API
-   keys go into a temporary values file, never onto the command line.
-5. Give the traffic UI admin's MaaS API key, from `ADMIN_API_KEY` in `.env` or the `admin`
-   entry of `user_keys.json` (both gitignored). The nine tier users need no keys: they are
+The script:
+1. Checks the platform: OpenShift AI 3.5.2 or later with Models-as-a-Service Managed, Red Hat
+   Connectivity Link 1.4.4 or later, the `maas-default-gateway` Programmed, and the MaaS tenant
+   namespace. If any is missing it stops and points to rhoai-auto-install. It warns about a
+   missing Authorino serving certificate or user-workload monitoring.
+2. Asks for the optional Gemini and OpenAI API keys, once, and keeps them in `.env`
+   (gitignored). With neither, no external model is deployed.
+3. Turns the OIDC tab on if the cluster has a Keycloak (see "OIDC Authentication").
+4. Installs the chart, release `maas-pulse` in namespace `default`: the models, the tiers and
+   the traffic UI. Keys go in a temporary values file, never on the command line.
+5. Gives the traffic UI's `admin` user a MaaS API key. The chart puts you (`oc whoami`) in the
+   OpenShift group `maas-pulse-admins`, which owns the `admin` subscription; the script then
+   mints a key for you (`POST /maas-api/v1/api-keys` with your token) and installs once more
+   with it. A re-run keeps that key while the gateway accepts it, and mints a new one when it
+   stops (keys expire after 90 days). Minting needs a token login (`oc whoami -t`); with a
+   certificate login, set `ADMIN_API_KEY` instead. The nine tier users need no keys: they are
    ServiceAccounts, and the UI mints their tokens itself.
 
-The script prompts only for what is missing from `.env`, so it can run unattended with a
-complete `.env`:
+On a fresh cluster this took about 2 minutes. Settings come from the environment or from
+`.env`, so the script runs unattended:
 
 ```bash
-ADMIN_PASSWORD="..."         # Keycloak admin (sso realm)
-USER_PASSWORD="..."          # Keycloak user1..user5
-REMOVE_KUBE_ADMIN="false"
-GEMINI_API_KEY="..."         # optional
-OPENAI_API_KEY="..."         # optional
-ADMIN_API_KEY="..."          # optional on the first run, see "After installing"
+GEMINI_API_KEY="..."        # optional
+OPENAI_API_KEY="..."        # optional
+ADMIN_API_KEY="..."         # optional: your own key for the UI's admin user
+OIDC=false                  # optional: no OIDC tab
+RELEASE_NAME=...            # default maas-pulse
+TRAFFIC_UI_IMAGE=...        # optional: another UI image
 ```
 
-**OpenShift AI already installed?** That works: existing operator Subscriptions and the
-existing DataScienceCluster are kept. Before the main chart, the script checks what it kept:
-it stops if Red Hat Connectivity Link is older than 1.4.4 (earlier versions hold gateway
-responses open; move its Subscription to channel `stable-1.4` and approve the upgrade), and
-warns if OpenShift AI is older than 3.5.2 or Models-as-a-Service is not enabled in the
-DataScienceCluster. Also set `AUTH_SERVICE_TIMEOUT=2s` in the RHCL Subscription's
-`spec.config.env` (the chart does this only when it installs RHCL itself).
+`environment.yaml` (gitignored), if present, is passed after everything else, so a value in it
+wins over the chart and the script. It must mention the cluster's apps domain: one written for
+another cluster is refused.
 
-**Platform installed some other way (GitOps, another repo)?** Then the dependency chart
-collides with what is there (the MaaS Gateway, the Kuadrant CR, and Keycloak when the
-cluster already logs in through one), so skip it and install only the main chart. Done
-this way on 2026-11-08 for the demo's backup cluster, where MaaS ran through
-`aigateway.modelsAsAService` rather than `kserve.modelsAsService`:
-1. RHCL at 1.4.4 on `stable-1.4` with `AUTH_SERVICE_TIMEOUT=2s`, then check the Authorino
-   serving cert: an RHCL upgrade can drop it. Re-create it with
-   `oc annotate svc authorino-authorino-authorization -n kuadrant-system service.beta.openshift.io/serving-cert-secret-name=authorino-server-cert --overwrite`.
-2. The `maas-default-gateway` must accept routes from the models' namespace (`llm`) and
-   give `istio-proxy` a 2Gi memory limit (the `deployment` key of the ConfigMap in its
-   `spec.infrastructure.parametersRef`).
-3. An OpenShift group `admin` holding the `admin` user: the chart's `admin` subscription is
-   owned by that group. Remove any subscription owned by `system:authenticated`, or every
-   user, the tier ServiceAccounts included, belongs to two subscriptions.
-4. A values file after `all-dependencies.yaml` that turns off what the platform already has:
-   ```yaml
-   keycloak:
-     enabled: false          # never deploy a second Keycloak over the cluster's login
-   oidc:
-     enabled: false          # the OIDC tab needs our Keycloak
-   clusterMonitoring:
-     enabled: false          # when cluster-monitoring-config already exists
-   kuadrant:
-     restart: false          # when the Kuadrant operator is not in kuadrant-system
-   ```
-5. `helm upgrade --install maas-pulse charts/maas-pulse -n default -f charts/maas-pulse/all-dependencies.yaml -f <that file> -f <keys file>`.
-   The keys file is described under Option B below.
-6. Create admin's API key with admin's OpenShift token, then add it to the keys file and
-   upgrade again. The UI does not start until that key's Secret exists.
-   ```bash
-   curl -s -X POST https://maas.<domain>/v1/api-keys -H "Authorization: Bearer $(oc whoami -t)" \
-     -H "Content-Type: application/json" -d '{"name":"maas-pulse-ui-admin"}'
-   ```
-   The key is bound to one subscription when it is created (`"subscription": "admin"` in the
-   answer), so create it after step 3.
+**After installing:** wait for both internal models to be Ready, about 20 minutes from zero
+GPU nodes (`oc get llminferenceservice -n llm`), then run
+`./scripts/verify-deployment.sh --skip-paid`.
 
-**After installing:**
-1. Create admin's MaaS API key: sign in to the OpenShift AI dashboard as `admin` (Keycloak
-   `sso` realm), create a key in Gen AI Studio, add `ADMIN_API_KEY="..."` to `.env`, and run
-   `./all-in-one.sh` again. Until then admin's requests are refused with 401. Keys belong to
-   one cluster: a new cluster needs a new key.
-2. Scale the GPU MachineSets up (the `gpu-session` skill, or `oc scale machineset`), and wait
-   for both models to be Ready (about 20 minutes from zero).
-3. Run `./scripts/verify-deployment.sh --skip-paid`.
+**Clusters installed before the platform split** (before December 2026): their `all-in-one.sh`
+also installed the operators, the DataScienceCluster, the Gateway, cluster monitoring, and
+Keycloak with the cluster login, and their Helm releases still own those objects. This version
+refuses to touch such a cluster (it finds the `dependency-operators` release, or a release that
+still manages Keycloak or cluster monitoring), because an upgrade from here would delete them.
+Upgrade those clusters from the tag `pre-platform-split`:
 
-**Option B: Step-by-step with Helm**
-
-1. Install dependency operators:
 ```bash
-helm upgrade --install dependency-operators charts/dependency-operators \
-  -f environment.yaml
-oc wait --for=condition=Ready datasciencecluster default-dsc --timeout 15m0s
+git worktree add ../maas-pulse-legacy pre-platform-split
+cd ../maas-pulse-legacy && RELEASE_NAME=<their release> ./all-in-one.sh
 ```
 
-2. Deploy the maas-pulse chart:
+**Step by step with Helm** (what the script does):
+
 ```bash
-helm upgrade --install maas-pulse charts/maas-pulse \
-  -n default --timeout 20m0s \
-  -f charts/maas-pulse/all-dependencies.yaml \
-  -f environment.yaml \
-  --set keycloak.realm.admin.password="YOUR_ADMIN_PASSWORD" \
-  --set keycloak.realm.user.password="YOUR_USER_PASSWORD"
+helm upgrade --install maas-pulse charts/maas-pulse -n default --timeout 20m0s \
+  -f charts/maas-pulse/values-demo.yaml -f my-cluster.yaml -f my-keys.yaml
 ```
 
-API keys go in a values file of their own (keep it out of git, and delete it afterwards),
-passed with one more `-f`:
+`my-cluster.yaml`:
+```yaml
+global:
+  wildcardDomain: apps.<cluster domain>
+  wildcardCertName: <the default ingress certificate Secret, or router-certs-default>
+adminGroup:
+  users: ["<your OpenShift user>"]
+oidc:
+  enabled: false
+```
+
+API keys go in a values file of their own (keep it out of git, and delete it afterwards):
 ```yaml
 externalModelKeys:            # by external model name
   "gemini-3.1-flash-lite": "YOUR_GEMINI_API_KEY"
@@ -522,6 +496,13 @@ trafficUI:
 ```
 Do not use `--set externalModels[0].apiKey=...`: a `--set` on one list entry replaces the
 whole list, and no external model is deployed at all.
+
+Mint admin's key after the first install, once the group and the `admin` subscription exist:
+the key is bound to one subscription when it is created.
+```bash
+curl -s -X POST https://maas.<domain>/maas-api/v1/api-keys -H "Authorization: Bearer $(oc whoami -t)" \
+  -H "Content-Type: application/json" -d '{"name":"maas-pulse-ui-admin"}'
+```
 
 The chart creates the `maas-pulse-ui-apikeys` Secret from `trafficUI.apiKeys`, so no secret
 has to be created by hand. If you would rather manage that Secret yourself, leave
@@ -545,7 +526,8 @@ MAAS_URL=$(oc get maasmodelref -n llm -o jsonpath='{.items[0].status.endpoint}' 
 echo $MAAS_URL
 ```
 
-3. Test model inference (requires a MaaS API key from the Gen AI Studio dashboard):
+3. Test model inference, with a MaaS API key or a tier user's token
+   (`oc create token user7 -n maas-tier-max --duration=10m`):
 ```bash
 curl -s "$MAAS_URL/v1/chat/completions" \
   -H "Authorization: Bearer YOUR_MAAS_API_KEY" \
@@ -579,24 +561,13 @@ are scaled down.
 
 ### Delete
 
-To completely remove the deployment:
-
-1. Uninstall the maas-pulse chart:
 ```bash
 helm uninstall maas-pulse -n default
 ```
 
-2. (Optional) Uninstall dependency operators:
-```bash
-helm uninstall dependency-operators
-```
-
-3. (Optional) Delete the model namespace and related resources:
-```bash
-oc delete namespace llm
-```
-
-> **Note**: Uninstalling the dependency-operators chart does not remove the operators themselves (OLM subscriptions persist). To fully remove operators, delete the subscriptions and CSVs manually.
+This removes everything the chart created, its namespaces included (`llm`, `maas-pulse` and the
+three tier namespaces). Two things stay: the platform, and the `maas` realm in Keycloak (a realm
+import does not delete its realm; remove it in the Keycloak admin console if you want it gone).
 
 ## Running the demo
 
@@ -726,8 +697,7 @@ nowhere on the cluster) and a Helm lint and render.
 
 ```
 .
-├── all-in-one.sh                          # End-to-end deployment script
-├── environment.yaml.tpl                   # Cluster-specific values template
+├── all-in-one.sh                          # Installs the app on the platform (rhoai-auto-install)
 ├── app/                                   # maas-pulse Traffic UI application
 │   ├── client/                            #   React SPA (Vite + Canvas topology)
 │   │   └── src/components/
@@ -743,21 +713,17 @@ nowhere on the cluster) and a Helm lint and render.
 │           ├── prometheus.ts              #   PromQL query helper
 │           └── index.ts                   #   Express app + WebSocket + API routes
 ├── charts/
-│   ├── dependency-operators/              # Helm chart: operators + operands
-│   │   ├── charts/install-operators/      #   Sub-chart for OLM subscriptions
-│   │   ├── files/                         #   Scripts for DSC, Kuadrant, LWS creation
-│   │   └── values.yaml                    #   Operator channels, versions, namespaces
-│   └── maas-pulse/                        # Helm chart: models + auth + telemetry
-│       ├── charts/keycloak/               #   Sub-chart for Keycloak + OAuth
+│   └── maas-pulse/                        # Helm chart: models + auth + telemetry + UI
 │       ├── templates/models/              #   LLMInferenceService, ExternalProvider,
 │       │                                  #   ExternalModel, MaaSModelRef, etc.
 │       ├── templates/oidc/                #   OIDC authentication resources
-│       │   ├── keycloak-realm-import.yaml #     Keycloak realm with users + groups
+│       │   ├── keycloak-realm-import.yaml #     maas realm (users, groups) for an existing Keycloak
 │       │   ├── auth-policies.yaml         #     MaaSAuthPolicy per OIDC group
 │       │   ├── subscriptions.yaml         #     MaaSSubscription per group
 │       │   └── job-patch-aitenant-oidc.yaml #   Post-install AITenant OIDC patch
+│       ├── templates/admin-group.yaml     #   OpenShift group the admin subscription owns
 │       ├── templates/telemetry*.yaml      #   Istio + Kuadrant telemetry config
-│       ├── all-dependencies.yaml          #   Enables Keycloak, monitoring, Kuadrant
+│       ├── values-demo.yaml               #   The full demo: traffic UI and autoscaling on
 │       └── values.yaml                    #   Models, subscriptions, rate limits, OIDC
 ├── demo/
 │   └── oidc/

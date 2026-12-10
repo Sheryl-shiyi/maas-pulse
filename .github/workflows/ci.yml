@@ -58,7 +58,9 @@ jobs:
       - name: Render the chart
         run: |
           helm template ci charts/maas-pulse \
+            -f charts/maas-pulse/values-demo.yaml \
             --set trafficUI.enabled=true \
             --set oidc.enabled=true \
+            --set 'adminGroup.users={ci}' \
             --set-string 'trafficUI.apiKeys=sk-test' \
             > /dev/null

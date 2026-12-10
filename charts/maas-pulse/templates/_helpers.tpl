@@ -87,3 +87,10 @@ only the UI's own resources move, so this needs no reinstall.
 {{- define "maas-pulse.uiNamespace" -}}
 {{- .Values.trafficUI.namespace | default .Release.Namespace }}
 {{- end }}
+
+{{/*
+OIDC issuer: the `maas` realm on the Keycloak named in oidc.*.
+*/}}
+{{- define "maas-pulse.oidcIssuer" -}}
+{{- .Values.oidc.issuerUrl | default (printf "https://keycloak.%s/realms/maas" .Values.global.wildcardDomain) }}
+{{- end }}
