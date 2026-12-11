@@ -18,7 +18,7 @@
 // Options: --timeline     print Qwen3's per-replica requests/s every 5 s
 //          --until-scale  stop 3 s after the first autoscaler decision (scene 3 does this by itself)
 //          --insecure     accept a self-signed certificate
-// Exit status 1 when a request failed, nothing completed, or an --until-scale run never scaled.
+// Exit status 1 when a request failed, or nothing completed (an --until-scale run: it never scaled).
 'use strict';
 
 const SCENES = {
@@ -79,7 +79,8 @@ function stop(why) {
     console.log('  qwen3 replicas: ' + s.replicas.map(r =>
       `[running ${r.runningRequests} queued ${r.queuedRequests} kv ${r.kvCachePercent}% hit ${r.cacheHitPercent ?? 'idle'} req/s ${r.requestsPerSecond}]`).join(' '));
   }
-  const bad = failed > 0 || done === 0 || (untilScale && !scale);
+  // An --until-scale run can scale before its first long prompt completes: there, scaling is the result.
+  const bad = failed > 0 || (untilScale ? !scale : done === 0);
   console.log(bad ? 'RESULT: FAIL' : 'RESULT: ok');
   setTimeout(() => process.exit(bad ? 1 : 0), 800);
 }
