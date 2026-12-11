@@ -148,10 +148,19 @@ ask() {  # ask <variable> <prompt>: not echoed
   read -rsp "$2" "$1" || true; echo
   if [ -n "${!1:-}" ]; then printf '%s="%s"\n' "$1" "${!1}" >> .env; chmod 600 .env; fi
 }
-GEMINI_API_KEY=${GEMINI_API_KEY:-$(cluster_key gemini-3-1-flash-lite-api-key)}
-OPENAI_API_KEY=${OPENAI_API_KEY:-$(cluster_key gpt-5-4-nano-api-key)}
-ask GEMINI_API_KEY 'Google Gemini API key for the external model (optional, Enter to skip): '
-ask OPENAI_API_KEY 'OpenAI API key for the GPT external model (optional, Enter to skip): '
+# Say where each key came from: an OPENAI_API_KEY exported by a shell profile once replaced the
+# cluster's working key with a dead one, unnoticed.
+key_source() {  # key_source <variable> <external model Secret> <label> <prompt>
+  local src
+  if [ -n "${!1:-}" ]; then src="the environment or .env"
+  else
+    printf -v "$1" '%s' "$(cluster_key "$2")"
+    if [ -n "${!1}" ]; then src="the key already on the cluster"; else ask "$1" "$4"; src=${!1:+"what you typed"}; fi
+  fi
+  echo "External model $3: ${src:-no key}"
+}
+key_source GEMINI_API_KEY gemini-3-1-flash-lite-api-key Gemini 'Google Gemini API key for the external model (optional, Enter to skip): '
+key_source OPENAI_API_KEY gpt-5-4-nano-api-key GPT 'OpenAI API key for the GPT external model (optional, Enter to skip): '
 GEMINI_API_KEY=${GEMINI_API_KEY:-}; OPENAI_API_KEY=${OPENAI_API_KEY:-}
 
 # The gateway's verdict on a MaaS API key. curl reads the header from stdin (printf is a shell
