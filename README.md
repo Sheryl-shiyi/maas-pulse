@@ -565,6 +565,15 @@ complete. Each of these is a failure that has actually happened on this platform
 script exits non-zero if any check fails. Internal-model checks are skipped when the GPUs
 are scaled down.
 
+5. Run the demo's five scenes without a browser (Node 22 or later, nothing to install):
+```bash
+node scripts/scene-run.cjs https://pulse.<apps domain> --scene 1     # 1 to 5, in order
+```
+It drives the traffic UI the way its scene buttons do, prints per user what completed, was rate
+limited or failed, which replica served it and how much came from cache, and exits non-zero if a
+request failed. Scene 3 stops when the autoscaler scales; give the new Qwen3 replica about 6
+minutes before scene 4. Scene 5 calls the paid cloud models.
+
 ### Delete
 
 ```bash
@@ -743,6 +752,7 @@ nowhere on the cluster) and a Helm lint and render.
 │   └── reference/test-model-access.yaml   # Standalone model endpoint test pod
 ├── scripts/
 │   ├── setup-oidc.sh                      # Standalone OIDC setup (no Helm required)
+│   ├── scene-run.cjs                      # Runs the five demo scenes against a deployment
 │   ├── verify-deployment.sh               # End-to-end platform and traffic checks
 │   └── realm-import-standalone.yaml       # Portable Keycloak realm definition
 └── README.md
