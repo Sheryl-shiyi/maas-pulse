@@ -46,7 +46,7 @@ echo "==> Using Keycloak ${KC_NS}/${KC_NAME}"
 echo "==> Importing 'maas' realm into Keycloak"
 REALM_TEMPLATE="${CHART_DIR}/templates/oidc/keycloak-realm-import.yaml"
 
-sed "s/REALM_NAMESPACE/${KC_NS}/" "${DIR}/realm-import-standalone.yaml" | oc apply -f -
+sed -e "s/REALM_NAMESPACE/${KC_NS}/" -e "s/keycloakCRName: keycloak$/keycloakCRName: ${KC_NAME}/" "${DIR}/realm-import-standalone.yaml" | oc apply -f -
 
 # Wait for realm import
 echo "==> Waiting for realm import..."
@@ -88,7 +88,8 @@ echo "    Users:   maas-user / maas-user  (groups: data-scientists, ml-engineers
 echo "             restricted-user / restricted-user  (groups: data-scientists)"
 echo
 echo "Next steps:"
-echo "  1. Deploy OIDC auth policies and subscriptions via Helm:"
-echo "     helm upgrade <release> ${CHART_DIR} --set oidc.enabled=true --set oidc.issuerUrl=${ISSUER_URL}"
+echo "  1. Deploy the OIDC auth policies and subscriptions: re-run ./all-in-one.sh (it finds this Keycloak),"
+echo "     or add oidc.enabled=true and oidc.issuerUrl=${ISSUER_URL} to the values files you install with."
+echo "     (A bare 'helm upgrade --set ...' resets every other value to the chart defaults.)"
 echo "  2. Run the demo app:"
 echo "     python3 ${DIR}/../demo/oidc/maas-ui.py --from-cluster --model-served 'publishers/llm/models/qwen3-8b-fp8' --model-path 'qwen3-8b-fp8'"

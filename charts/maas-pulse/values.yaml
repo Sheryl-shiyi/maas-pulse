@@ -1,6 +1,5 @@
 global:
   wildcardDomain: apps.cluster.example.com
-  wildcardCertName: router-certs-default
   toolsImage: image-registry.openshift-image-registry.svc:5000/openshift/tools:latest
 
 subscriptions:
@@ -363,6 +362,8 @@ oidc:
       password: restricted-user
       groups:
         - data-scientists
+  # The paid cloud models (GPT, Gemini) are capped like the tiers (Free 1k, Pro 5k): the demo
+  # passwords are public, so anyone could sign in while the realm exists.
   groups:
     - name: data-scientists
       displayName: Data Scientists
@@ -378,11 +379,11 @@ oidc:
               window: 1m
         - name: gemini-3.1-flash-lite
           tokenRateLimits:
-            - limit: 2000
+            - limit: 1000
               window: 1m
         - name: gpt-5.4-nano
           tokenRateLimits:
-            - limit: 2000
+            - limit: 1000
               window: 1m
     - name: ml-engineers
       displayName: ML Engineers
@@ -398,11 +399,11 @@ oidc:
               window: 1m
         - name: gemini-3.1-flash-lite
           tokenRateLimits:
-            - limit: 100000
+            - limit: 5000
               window: 1m
         - name: gpt-5.4-nano
           tokenRateLimits:
-            - limit: 100000
+            - limit: 5000
               window: 1m
 
 autoscaling:

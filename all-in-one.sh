@@ -9,7 +9,8 @@
 #   ./all-in-one.sh
 #
 # Settings, from the environment or from .env (gitignored):
-#   GEMINI_API_KEY, OPENAI_API_KEY  provider keys for the two external models (asked for if unset)
+#   GEMINI_API_KEY, OPENAI_API_KEY  provider keys for the two external models. Unset: the keys the
+#                       cluster already has are kept, or you are asked on a terminal
 #   ADMIN_API_KEY       the traffic UI's admin key. Unset: the key the cluster already has is
 #                       kept, or one is minted for the user running this script
 #   OIDC=false          no OIDC tab, even when the cluster has a Keycloak
@@ -20,6 +21,8 @@
 # Works with macOS's own bash 3.2.
 set -euo pipefail
 cd "$(dirname "$0")"
+# .env first: RELEASE_NAME, OIDC and SKIP_VERSION_CHECK are used before anything else.
+if [ -r .env ]; then . ./.env; fi
 
 die()  { echo "ERROR: $*" >&2; exit 1; }
 warn() { echo "WARNING: $*" >&2; }
@@ -86,7 +89,6 @@ echo "Platform: $RHOAI_CSV, $RHCL_CSV, MaaS via $MAAS_PATH, gateway https://$MAA
 #################################################################################################
 # What the chart needs to know about this cluster, in a values file of its own.
 INGRESS_DOMAIN=$(oc get ingresscontroller -n openshift-ingress-operator default -o jsonpath='{.status.domain}')
-INGRESS_CERTIFICATE=$(oc get ingresscontroller -n openshift-ingress-operator default -o jsonpath='{.spec.defaultCertificate.name}' 2>/dev/null || true)
 if [ "$(oc get config.imageregistry cluster -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null || true)" = True ]; then
   TOOLS_IMAGE=image-registry.openshift-image-registry.svc:5000/openshift/tools:latest
 else
@@ -104,7 +106,6 @@ SECRETS="$WORK/secrets.yaml"
 cat > "$DETECTED" <<EOF
 global:
   wildcardDomain: $INGRESS_DOMAIN
-  wildcardCertName: ${INGRESS_CERTIFICATE:-router-certs-default}
   toolsImage: $TOOLS_IMAGE
 # The admin subscription's group, with the user running this script in it.
 adminGroup:
@@ -135,28 +136,50 @@ fi
 #################################################################################################
 # Secrets go in a values file only this user can read, not on the command line: they stay out
 # of `ps`, and a --set on one externalModels entry would replace the whole list.
-if [ -r .env ]; then . ./.env; fi
-ask() {  # ask <variable> <prompt>: asked once on a terminal, then kept in .env
+# Provider keys: the environment or .env, else the keys already on the cluster (so a re-run without
+# them keeps the external models), else asked once on a terminal and kept in .env (mode 600).
+cluster_key() {  # cluster_key <external model Secret>: its api-key, unless the chart's placeholder
+  local k; k=$(oc get secret "$1" -n llm -o jsonpath='{.data.api-key}' 2>/dev/null | base64 -d 2>/dev/null || true)
+  [ "$k" = CHANGEME ] || printf '%s' "$k"
+}
+ask() {  # ask <variable> <prompt>: not echoed
   [ -n "${!1:-}" ] && return 0
   [ -t 0 ] || return 0
-  read -rp "$2" "$1" || true
-  if [ -n "${!1:-}" ]; then printf '%s="%s"\n' "$1" "${!1}" >> .env; fi
+  read -rsp "$2" "$1" || true; echo
+  if [ -n "${!1:-}" ]; then printf '%s="%s"\n' "$1" "${!1}" >> .env; chmod 600 .env; fi
 }
+GEMINI_API_KEY=${GEMINI_API_KEY:-$(cluster_key gemini-3-1-flash-lite-api-key)}
+OPENAI_API_KEY=${OPENAI_API_KEY:-$(cluster_key gpt-5-4-nano-api-key)}
 ask GEMINI_API_KEY 'Google Gemini API key for the external model (optional, Enter to skip): '
 ask OPENAI_API_KEY 'OpenAI API key for the GPT external model (optional, Enter to skip): '
 GEMINI_API_KEY=${GEMINI_API_KEY:-}; OPENAI_API_KEY=${OPENAI_API_KEY:-}
 
-key_works() {  # key_works <MaaS API key>: the gateway accepts it
-  [ "$(curl -sk -o /dev/null -w '%{http_code}' --max-time 15 -H "Authorization: Bearer $1" "https://$MAAS_HOST/v1/models" || true)" = 200 ]
+# The gateway's verdict on a MaaS API key. curl reads the header from stdin (printf is a shell
+# builtin), so the key never shows in a process list.
+key_status() {  # key_status <key>: HTTP code of /v1/models, 000 when unreachable
+  printf 'header = "Authorization: Bearer %s"\n' "$1" \
+    | curl -sk -o /dev/null -w '%{http_code}' --max-time 15 -K - "https://$MAAS_HOST/v1/models" || true
 }
 ADMIN_KEY=""
 if [ -n "${ADMIN_API_KEY:-}" ]; then
-  if key_works "$ADMIN_API_KEY"; then ADMIN_KEY=$ADMIN_API_KEY
-  else warn "this cluster's gateway refuses ADMIN_API_KEY: ignored"; fi
+  S=$(key_status "$ADMIN_API_KEY")
+  case "$S" in
+    401|403) warn "this cluster's gateway refuses ADMIN_API_KEY ($S): ignored" ;;
+    200) ADMIN_KEY=$ADMIN_API_KEY ;;
+    *) ADMIN_KEY=$ADMIN_API_KEY; warn "the gateway answered $S for ADMIN_API_KEY; using it anyway" ;;
+  esac
 fi
 if [ -z "$ADMIN_KEY" ]; then
   K=$(oc get secret maas-pulse-ui-apikeys -n "$UI_NS" -o jsonpath='{.data.api-keys}' 2>/dev/null | base64 -d 2>/dev/null | cut -d, -f1 || true)
-  if [ -n "$K" ] && key_works "$K"; then ADMIN_KEY=$K; echo "Traffic UI admin key: the one already on the cluster"; fi
+  if [ -n "$K" ]; then
+    # Only a refusal means the key is dead: a 503 or a timeout is the gateway, not the key.
+    S=$(key_status "$K")
+    case "$S" in
+      401|403) echo "Traffic UI admin key: the cluster's key is refused ($S), minting a new one" ;;
+      *) ADMIN_KEY=$K; echo "Traffic UI admin key: the one already on the cluster"
+         [ "$S" = 200 ] || warn "the gateway answered $S checking it; kept anyway" ;;
+    esac
+  fi
 fi
 
 write_secrets() {
@@ -203,9 +226,9 @@ if [ -z "$ADMIN_KEY" ]; then
   RESP=""; EXPIRES=""
   if [ -n "$TOKEN" ]; then
     for attempt in 1 2 3 4 5 6; do
-      RESP=$(curl -sk --max-time 20 -X POST "https://$MAAS_HOST/maas-api/v1/api-keys" \
-        -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-        -d '{"name":"maas-pulse-ui-admin","description":"the maas-pulse traffic UI admin user (all-in-one.sh)"}' || true)
+      RESP=$(printf 'header = "Authorization: Bearer %s"\nheader = "Content-Type: application/json"\n' "$TOKEN" \
+        | curl -sk --max-time 20 -X POST "https://$MAAS_HOST/maas-api/v1/api-keys" -K - \
+          -d '{"name":"maas-pulse-ui-admin","description":"the maas-pulse traffic UI admin user (all-in-one.sh)"}' || true)
       read -r ADMIN_KEY EXPIRES <<<"$(printf '%s' "$RESP" | python3 -I -c 'import json,sys
 try: d=json.load(sys.stdin); print(d.get("key") or "-", d.get("expiresAt") or "")
 except Exception: print("-")')"

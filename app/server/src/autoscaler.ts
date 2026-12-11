@@ -64,7 +64,8 @@ export async function checkAndScale(metrics: ScaleMetric[]) {
 
   for (const m of config.models) {
     const metric = metrics.find(x => x.model === m.name);
-    if (!metric) continue;
+    // No reading this round (Prometheus trouble, or no pods): decide nothing, and restart the idle clock.
+    if (!metric) { scaleDownTimers.delete(m.name); continue; }
 
     // Scale on back-pressure only. Requests already in the batch are not pressure;
     // see the note on PRESSURE in prometheus.ts for what that cost us.

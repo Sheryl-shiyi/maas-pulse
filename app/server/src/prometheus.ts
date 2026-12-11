@@ -315,7 +315,11 @@ async function pollModelMetrics(models: ModelInfo[]) {
       replicas: perReplica,
     });
 
-    scaleMetrics.push({ model: baseName, queuedRequests, kvCachePercent: Math.round(kvPercent) });
+    // Scale only on a reading. A failed or empty query returns no rows, which must not look like
+    // an idle model: that would remove a replica under load after the cooldown.
+    if (waitingByPod.size > 0 && kvByPod.size > 0) {
+      scaleMetrics.push({ model: baseName, queuedRequests, kvCachePercent: Math.round(kvPercent) });
+    }
   }
 
   await checkAndScale(scaleMetrics);

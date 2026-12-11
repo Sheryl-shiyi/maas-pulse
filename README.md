@@ -271,8 +271,11 @@ sequenceDiagram
 
 | Group | Priority | Token limit |
 |---|---|---|
-| `data-scientists` | 30 | 1K-2K tokens/min per model |
-| `ml-engineers` | 40 | 50K-100K tokens/min per model |
+| `data-scientists` | 30 | 1K tokens/min per model |
+| `ml-engineers` | 40 | 50K tokens/min on the internal models, 5K on the paid GPT and Gemini |
+
+The demo passwords are in this repository, so anyone could sign in while the realm exists: the paid
+cloud models are capped as low as the Free and Pro tiers.
 
 **Enable:** `all-in-one.sh` turns the OIDC tab on by itself when the cluster already has a
 Red Hat build of Keycloak instance (a `Keycloak` resource). It imports the `maas` realm into
@@ -427,8 +430,10 @@ The script:
    Connectivity Link 1.4.4 or later, the `maas-default-gateway` Programmed, and the MaaS tenant
    namespace. If any is missing it stops and points to rhoai-auto-install. It warns about a
    missing Authorino serving certificate or user-workload monitoring.
-2. Asks for the optional Gemini and OpenAI API keys, once, and keeps them in `.env`
-   (gitignored). With neither, no external model is deployed.
+2. Takes the optional Gemini and OpenAI API keys from the environment or `.env`, else keeps the
+   ones already on the cluster (so a re-run does not remove the external models), else asks once
+   on a terminal, without echoing, and keeps them in `.env` (gitignored, mode 600). With no key at
+   all, no external model is deployed.
 3. Turns the OIDC tab on if the cluster has a Keycloak (see "OIDC Authentication").
 4. Installs the chart, release `maas-pulse` in namespace `default`: the models, the tiers and
    the traffic UI. Keys go in a temporary values file, never on the command line.
@@ -436,8 +441,9 @@ The script:
    OpenShift group `maas-pulse-admins`, which owns the `admin` subscription; the script then
    mints a key for you (`POST /maas-api/v1/api-keys` with your token) and installs once more
    with it. A re-run keeps that key while the gateway accepts it, and mints a new one when it
-   stops (keys expire after 90 days). Minting needs a token login (`oc whoami -t`); with a
-   certificate login, set `ADMIN_API_KEY` instead. The nine tier users need no keys: they are
+   is refused (keys expire after 90 days). Minting needs a token login (`oc whoami -t`); with a
+   certificate login, set `ADMIN_API_KEY` instead. Without any key the UI still runs; only admin's
+   requests are refused. The nine tier users need no keys: they are
    ServiceAccounts, and the UI mints their tokens itself.
 
 On a fresh cluster this took about 2 minutes. Settings come from the environment or from
@@ -483,7 +489,6 @@ helm upgrade --install maas-pulse charts/maas-pulse -n default --timeout 20m0s \
 ```yaml
 global:
   wildcardDomain: apps.<cluster domain>
-  wildcardCertName: <the default ingress certificate Secret, or router-certs-default>
 adminGroup:
   users: ["<your OpenShift user>"]
 oidc:
@@ -581,8 +586,14 @@ helm uninstall maas-pulse -n default
 ```
 
 This removes everything the chart created, its namespaces included (`llm`, `maas-pulse` and the
-three tier namespaces). Two things stay: the platform, and the `maas` realm in Keycloak (a realm
-import does not delete its realm; remove it in the Keycloak admin console if you want it gone).
+three tier namespaces). Some things stay:
+- the platform;
+- the `maas` realm in Keycloak (a realm import does not delete its realm; remove it in the Keycloak
+  admin console);
+- the OIDC settings the chart patched into the AITenant (`oc edit aitenant models-as-a-service -n
+  ai-tenants`, remove `spec.oidc`);
+- the admin API key minted for the UI, in MaaS's database (it expires after 90 days, or revoke it in
+  the OpenShift AI dashboard).
 
 ## Running the demo
 

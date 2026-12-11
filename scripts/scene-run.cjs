@@ -62,7 +62,7 @@ const pickModel = m =>
 const ws = new WebSocket(url);
 const send = o => ws.send(JSON.stringify(o));
 
-function stop(why) {
+function stop(why, code) {
   if (finished) return;
   finished = true;
   send({ type: 'stop_traffic' });
@@ -82,7 +82,7 @@ function stop(why) {
   // An --until-scale run can scale before its first long prompt completes: there, scaling is the result.
   const bad = failed > 0 || (untilScale ? !scale : done === 0);
   console.log(bad ? 'RESULT: FAIL' : 'RESULT: ok');
-  setTimeout(() => process.exit(bad ? 1 : 0), 800);
+  setTimeout(() => process.exit(code ?? (bad ? 1 : 0)), 800);
 }
 
 ws.addEventListener('message', ev => {
@@ -109,10 +109,12 @@ ws.addEventListener('message', ev => {
   if (m.type === 'rate_limited') u(m.user).limited++;
   if (m.type === 'request_error') { u(m.user).err++; errs[m.status] = (errs[m.status] || 0) + 1; }
   if (m.type === 'model_status') status[m.model] = m;
-  if (m.type === 'scale_event' && !scale) {
+  if (m.type === 'scale_event' && !scale && m.direction === 'up') {
     scale = `${m.direction} ${m.from}->${m.to}: ${m.summary}`;
     if (untilScale) setTimeout(() => stop('scale'), 3000);
   }
 });
+// Ctrl-C must not leave traffic running (scene 5 calls the paid models): stop it first.
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => (started ? stop('interrupted', 130) : process.exit(130)));
 ws.addEventListener('error', ev => { console.error('websocket error:', ev.message || ev.error?.message || 'connection failed'); process.exit(1); });
 ws.addEventListener('close', () => { if (!finished) { console.error('websocket closed early'); process.exit(1); } });

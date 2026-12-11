@@ -78,6 +78,9 @@ spec:
                 secretKeyRef:
                   name: {{ $apiKeysSecret }}
                   key: api-keys
+                  # Without the key (all-in-one.sh could not mint it) the UI still starts; only
+                  # admin's requests are refused.
+                  optional: true
             {{- end }}
             {{- if .Values.autoscaling.enabled }}
             {{- /* name:min:max per model: each is bound by its own spare GPUs */}}
